@@ -270,6 +270,11 @@ export class Person {
     if (this.seated) {
       // Rocketbox's work_table is a standing lean; at a desk, forearms on the table reads as typing.
       if (mood === 'work') return this.table ? 'sit_table_idle' : 'sitting_writing';
+      // Waving from the seat: the wave sets the head and the waving arm, this clip
+      // the rest, so it has to sit up. sit_table_relaxed leans on the table for
+      // two thirds of its 44 s, and the wave then aimed at the floor; sit_table_idle
+      // stays upright, a forearm resting on the table.
+      if (mood === 'ask') return this.table ? 'sit_table_idle' : 'sit_chair_relaxed';
       if (mood === 'doze') return this.table ? 'sit_table_relaxed' : 'sit_chair_relaxed';
       return this.table ? 'sit_table_relaxed' : 'sit_chair_relaxed';
     }
@@ -315,6 +320,9 @@ export class Person {
     const clip = this.clips.get(name);
     if (!clip || !this.mixer) return false;
     const a = this.mixer.clipAction(clip);
+    // Already looping it (typing, then waving from the same seat): carry on
+    // rather than restart, which snapped the body to the clip's first frame.
+    if (!once && a === this.current && a.isRunning()) return true;
     a.reset();
     a.setLoop(once ? LoopOnce : LoopRepeat, Infinity);
     a.clampWhenFinished = once;
