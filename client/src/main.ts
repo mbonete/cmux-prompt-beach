@@ -8,6 +8,19 @@ import { World } from './world/World';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
+/**
+ * Whether the browser refuses to give out any WebGL 2 context. Chrome does this
+ * after its GPU process crashes a few times in a row: WebGPU then has no adapter,
+ * three falls back to WebGL 2, gets no context, and fails with
+ * "Cannot read properties of null (reading 'getSupportedExtensions')".
+ * Asked on a spare canvas: the city's own canvas may already hold a context.
+ */
+function graphicsOff(): boolean {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return !gl;
+}
+
 async function boot() {
   const root = $('app');
   const canvas = $<HTMLCanvasElement>('world');
@@ -39,7 +52,9 @@ async function boot() {
     canvas.hidden = true;
     const fatal = $('fatal');
     fatal.hidden = false;
-    fatal.textContent = `The 3D city couldn't start (${err instanceof Error ? err.message : String(err)}). Everything else works from the lists.`;
+    fatal.textContent = graphicsOff()
+      ? 'The 3D city couldn’t start: this browser has its 3D graphics turned off right now. Browsers do that after their graphics crash a few times. Restarting the browser usually brings them back. Everything else works from the lists.'
+      : `The 3D city couldn't start (${err instanceof Error ? err.message : String(err)}). Everything else works from the lists.`;
   }
 
   const app = new App(root, new PromptBeachClient(), world);
