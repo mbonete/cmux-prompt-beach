@@ -43,7 +43,7 @@ Everything is also in the agent list (Agents, Inbox, Projects, Archive), which w
 | State | Meaning |
 | --- | --- |
 | Needs you | An agent that can't go on until you act: a permission, question or plan prompt, or a prompt only the terminal can answer. Longest wait first. |
-| Working | The agent is mid-turn. Shows what it is doing now and how long the turn has run. |
+| Working | The agent is mid-turn, or its turn ended while a render or build it started is still running (it carries on when that finishes; a dev server it left running doesn't count). Shows what it is doing now and how long the turn has run. |
 | Your move | Finished and idle. Replies you haven't read come first, with a check badge (they're also in the Inbox). Shows Claude's recap (the `※ recap` line) or the start of its last reply. |
 | Stale | No activity for longer than the "Stale after" setting (2 days by default). |
 | No agent | Terminals without an agent. |

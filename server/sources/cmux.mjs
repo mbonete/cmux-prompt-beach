@@ -149,8 +149,62 @@ function pickAgent(agents = []) {
 // A real terminal prompt (permission, approval, etc.) happens while the agent's
 // lifecycle is still active, so the decorative status is only a blocking signal
 // for a non-idle agent. Feed and transcript decisions are handled separately.
-export function statusNeedsHuman(agentState, statusLabel) {
-  return agentState !== 'idle' && /permission|needs input|approval/i.test(statusLabel || '');
+//
+// When cmux follows the agent's turns through its hooks (`tracked`, Claude),
+// its state says it outright: `needs_input` while a prompt waits on you. The
+// label lags behind it: after you answer a question it keeps saying "Needs
+// input" until the agent's next tool call (up to a minute of thinking), while
+// the state is already `working`. Trusting the label there turned every
+// answered question into a fresh "needs you" with its chime.
+export function statusNeedsHuman(agentState, statusLabel, tracked = false) {
+  if (!/permission|needs input|approval/i.test(statusLabel || '')) return false;
+  return tracked ? agentState === 'needs_input' : agentState !== 'idle';
+}
+
+// Claude Code ended its turn but still has a background shell of its own running
+// ("1 shell still running"): it picks the session up again when the shell ends.
+export function shellsStillRunning(programStatus) {
+  return /\b\d+ shells? still running\b/i.test(programStatus || '');
+}
+
+/**
+ * How many of a Claude session's background shells are still doing work it
+ * waits on: the shells its process started (`zsh -c source …/shell-snapshots/…`),
+ * minus servers (a shell with any process listening on a port). A dev server
+ * never ends, so an agent that left one running is done; a render or a build is not.
+ * `procs` is the process table ({ pid, ppid, command }), `listening` the pids
+ * listening on a TCP port.
+ */
+export function busyShells(sessionId, procs, listening) {
+  const claude = procs.find((p) => /(^|\/)claude(\s|$)/.test(p.command.split(' --')[0]) && p.command.includes(sessionId));
+  if (!claude) return 0;
+  const children = new Map();
+  for (const p of procs) {
+    if (!children.has(p.ppid)) children.set(p.ppid, []);
+    children.get(p.ppid).push(p.pid);
+  }
+  const serves = (pid) => listening.has(pid) || (children.get(pid) || []).some(serves);
+  return procs.filter((p) => p.ppid === claude.pid && p.command.includes('/shell-snapshots/') && !serves(p.pid)).length;
+}
+
+// The process table and listening pids, read at most every few seconds and only
+// when an idle agent still has shells running.
+const PROC_TTL_MS = 5000;
+let procCache = null;
+const run = (cmd, args) =>
+  new Promise((resolve) => execFile(cmd, args, { timeout: 3000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? '' : String(stdout))));
+function processTable() {
+  if (procCache && Date.now() - procCache.at < PROC_TTL_MS) return procCache.promise;
+  const promise = Promise.all([run('ps', ['-axo', 'pid=,ppid=,command=']), run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fp'])]).then(([ps, lsof]) => ({
+    procs: ps
+      .split('\n')
+      .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
+      .filter(Boolean)
+      .map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] })),
+    listening: new Set([...lsof.matchAll(/^p(\d+)$/gm)].map((m) => Number(m[1]))),
+  }));
+  procCache = { at: Date.now(), promise };
+  return promise;
 }
 
 function isOpenDecision(item, now) {
@@ -306,10 +360,19 @@ async function buildSnapshot() {
       } else if (tx?.pendingPlan) {
         phase = 'blocked';
         blocked = { kind: 'plan', requestId: null, since: tx.lastAssistantAt, plan: tx.pendingPlan };
-      } else if (statusNeedsHuman(agent.state, agentStatus?.value)) {
+      } else if (statusNeedsHuman(agent.state, agentStatus?.value, agent.has_hook_lifecycle_state === true)) {
         phase = 'blocked';
         blocked = { kind: 'terminal', requestId: null, since: agent.last_activity_at, label: agentStatus.value, tool: tx?.currentTool || null };
       } else if (agent.state === 'working' || agentStatus?.work === 'running') {
+        phase = 'working';
+      } else if (
+        agent.kind === 'claude' &&
+        shellsStillRunning(programStatus) &&
+        (await processTable().then(({ procs, listening }) => busyShells(agent.session_id, procs, listening))) > 0
+      ) {
+        // Its turn ended, but it's waiting on a render or a build of its own and
+        // will carry on when that finishes: still working, not your move.
+        // The card's "now" line is cmux's own "1 shell still running".
         phase = 'working';
       } else {
         phase = 'idle';

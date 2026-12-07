@@ -5,7 +5,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { createRepoKindCache, detectRepoKind } from '../server/repo-kind.mjs';
 import { CONVERSATION_LIMITS, extractConversation, humanPromptOf } from '../server/sources/claude-transcripts.mjs';
-import { hookTick, pairTool, repoKeyOf, statusNeedsHuman } from '../server/sources/cmux.mjs';
+import { busyShells, hookTick, pairTool, repoKeyOf, shellsStillRunning, statusNeedsHuman } from '../server/sources/cmux.mjs';
 import { tickTool, toolCategory } from '../server/tools.mjs';
 
 describe('tool categories', () => {
@@ -58,6 +58,46 @@ describe('terminal status attention', () => {
   test('ordinary status text never blocks an agent', () => {
     assert.equal(statusNeedsHuman('working', 'Running tests'), false);
     assert.equal(statusNeedsHuman('idle', null), false);
+  });
+
+  // Seen on Nov 26: after an answered question, cmux's state went back to
+  // working while the label kept saying "Needs input" until the next tool call.
+  test('for a hook-tracked agent the state decides, not a label left over from an answered question', () => {
+    assert.equal(statusNeedsHuman('working', 'Needs input', true), false);
+    assert.equal(statusNeedsHuman('needs_input', 'Needs input', true), true);
+    assert.equal(statusNeedsHuman('idle', 'Needs input', true), false);
+  });
+});
+
+describe('background shells', () => {
+  const SID = '25dd2aa1-d0a2-40cf-a412-56abea0edd04';
+  const shell = (cmd) => `/bin/zsh -c source /Users/me/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && eval '${cmd}'`;
+  // A Claude session with an MCP server, a dev server left running and a render.
+  const procs = [
+    { pid: 100, ppid: 1, command: `/Users/me/.local/bin/claude --session-id ${SID} --settings /x.json` },
+    { pid: 101, ppid: 100, command: 'node /Users/me/mcp/server.js' },
+    { pid: 110, ppid: 100, command: shell('npx next dev -p 3000') },
+    { pid: 111, ppid: 110, command: 'npm exec next dev -p 3000' },
+    { pid: 112, ppid: 111, command: 'next-server (v16.2.3)' },
+    { pid: 120, ppid: 100, command: shell('blender -b -P layers.py') },
+    { pid: 121, ppid: 120, command: '/Applications/Blender.app/Contents/MacOS/Blender -b -P layers.py' },
+  ];
+  const listening = new Set([112]);
+
+  test('cmux says when Claude still has shells running', () => {
+    assert.equal(shellsStillRunning('1 shell still running'), true);
+    assert.equal(shellsStillRunning('2 shells still running'), true);
+    assert.equal(shellsStillRunning('Reading the sources'), false);
+    assert.equal(shellsStillRunning(null), false);
+  });
+
+  test('a render is work the agent waits on; a dev server and an MCP server are not', () => {
+    assert.equal(busyShells(SID, procs, listening), 1);
+    assert.equal(busyShells(SID, procs.filter((p) => p.pid < 120), listening), 0);
+  });
+
+  test("another session's shells don't count", () => {
+    assert.equal(busyShells('00000000-0000-0000-0000-000000000000', procs, listening), 0);
   });
 });
 
