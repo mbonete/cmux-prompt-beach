@@ -15,7 +15,17 @@ npm start                                 # http://localhost:4747
 cmux browser open http://localhost:4747   # optional: open it as a cmux split
 ```
 
-It needs Node 20 or later. `npm start` runs `server.mjs` with Node's built-in modules only, so there is nothing to install: the page is already built in `public/build`. `npm install` is only for working on the code (it brings the build tools). Use `PORT=5000 npm start` for another port.
+It needs Node 20 or later. `npm start` runs `server.mjs` with Node's built-in modules only, so there is nothing to install: the page is already built in `public/build`. `npm install` is only for working on the code (it brings the build tools). Use `PORT=5000 npm start` for another port. `npm start -- --open` also opens the page in your default browser, unless a Prompt Beach tab is already open.
+
+### Start it with cmux
+
+To have it running whenever cmux is open, add this to `~/.zshrc` (or your shell's startup file), with the path to your clone:
+
+```bash
+if [[ -n $CMUX_SOCKET_PATH ]]; then ~/code/cmux-prompt-beach/tools/autostart.sh &>/dev/null &!; fi
+```
+
+When cmux opens (or you open a cmux terminal), `tools/autostart.sh` starts the server in the background if it isn't running yet, and opens the page in your browser unless a tab already has it. It keeps one server per cmux run: after cmux restarts, the old server is replaced so the new one is started inside the new cmux. Closing the terminal doesn't stop it. A server you started yourself with `npm start` is left alone. The log is in `~/.local/state/prompt-beach/server.log`. Outside cmux terminals the line does nothing.
 
 To try it without cmux, or to take screenshots without showing your real sessions, run `npm run demo`. It serves made-up projects and agents in every state, and it reads and writes nothing on your machine.
 

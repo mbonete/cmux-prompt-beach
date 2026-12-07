@@ -12,6 +12,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveStatic, sendStatic } from './server/static.mjs';
 import { DEFAULT_WORLD_FILE, LEGACY_WORLD_FILE, createWorld } from './server/world.mjs';
@@ -30,6 +31,10 @@ const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((h) => `http://${h}`));
 // Demo mode serves made-up sessions (server/sources/demo.mjs) and never touches cmux
 // or the saved world state.
 const DEMO = process.argv.includes('--demo') || process.env.PROMPT_BEACH_DEMO === '1';
+// --open: show the page in the default browser once the server is up, unless a tab
+// that was already open reconnects first (its stream retries every 2 s).
+const OPEN = process.argv.includes('--open') || process.env.PROMPT_BEACH_OPEN === '1';
+const OPEN_GRACE_MS = 6000;
 
 const source = DEMO
   ? (await import('./server/sources/demo.mjs')).createDemoSource({ swarm: process.argv.includes('--swarm') || process.env.PROMPT_BEACH_SWARM === '1' })
@@ -286,4 +291,15 @@ server.listen(PORT, HOST, () => {
   });
   refresh();
   setInterval(() => scheduleRefresh(0), PERIODIC_REFRESH_MS);
+  if (OPEN) setTimeout(openInBrowser, OPEN_GRACE_MS);
 });
+
+function openInBrowser() {
+  if (clients.size > 0) return; // a tab from before is already showing it
+  const url = `http://localhost:${PORT}/`;
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+  execFile(cmd, args, (err) => {
+    if (err) console.error(`Couldn't open a browser (${err.message}). Open ${url} yourself.`);
+    else console.log(`Opened ${url} in the browser.`);
+  });
+}
