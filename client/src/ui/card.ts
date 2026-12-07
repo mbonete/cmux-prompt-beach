@@ -11,7 +11,7 @@ import { icon } from './icons';
 // they are off screen. Expand hands over to the side panel.
 //
 // It never jumps: while the camera flies to someone the card waits unseen and
-// appears once the camera has nearly landed, and a change of place (docking,
+// appears once the camera has landed, and a change of place (docking,
 // undocking, changing sides) glides instead of snapping.
 
 /** Clear space between the person and the card: about a metre (a waving arm) on screen, plus a margin. */
@@ -114,11 +114,6 @@ export class AgentCard {
 
   get waiting() {
     return this.held;
-  }
-
-  /** At the last placement, the person was out of reach and the card sat docked at the edge. */
-  get docked() {
-    return this.mode === 'docked';
   }
 
   /** Shows a held card where it belongs now, with its usual entrance. */
