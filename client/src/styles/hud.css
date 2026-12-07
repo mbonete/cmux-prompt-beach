@@ -891,6 +891,11 @@ code,
   display: none;
 }
 
+/* Waiting for the camera to land: out of sight and out of reach, but still sized. */
+.card--held {
+  visibility: hidden;
+}
+
 .card--in {
   animation: card-in 0.32s var(--ease-out);
 }

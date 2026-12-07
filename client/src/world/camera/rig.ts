@@ -104,6 +104,11 @@ export class CameraRig {
     this.flight = { from: cloneView(this.current), to, t: 0, dur: seconds, shiftFrom: this.shiftCur, cardFrom: this.cardCur };
   }
 
+  /** How far the current flight has come, as the eased share of the move (0 to 1); 1 with none. */
+  get flightProgress(): number {
+    return this.flight ? flightEase(this.flight.t) : 1;
+  }
+
   /** Keep the target on a moving point (e.g. a selected agent) until the user pans. */
   setFollow(fn: (() => Vector3 | null) | null) {
     this.follow = fn;

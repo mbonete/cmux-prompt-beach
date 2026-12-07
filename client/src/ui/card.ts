@@ -9,6 +9,10 @@ import { icon } from './icons';
 // the world, with that state's main action and Open in cmux. It follows the
 // person on screen, flips sides near an edge, and docks to the right edge when
 // they are off screen. Expand hands over to the side panel.
+//
+// It never jumps: while the camera flies to someone the card waits unseen and
+// appears once the camera has nearly landed, and a change of place (docking,
+// undocking, changing sides) glides instead of snapping.
 
 /** Clear space between the person and the card: about a metre (a waving arm) on screen, plus a margin. */
 const REACH_M = 1.1;
@@ -20,6 +24,8 @@ export function cardGap(pxPerM: number): number {
   return Math.round(Math.min(GAP_MAX, Math.max(GAP_MIN, pxPerM * REACH_M + 18)));
 }
 const MARGIN = 14;
+/** How fast the leftover of a change of place fades (per second): about 0.3 s to settle. */
+const GLIDE_RATE = 10;
 
 export interface Insets {
   left: number;
@@ -33,6 +39,15 @@ export class AgentCard {
   private html = '';
   private id: string | null = null;
   private side: 'right' | 'left' = 'right';
+  /** Hidden until the camera lands (see hold). */
+  private held = false;
+  /** Where the card was last drawn, which kind of place that was, and what's left of a glide. */
+  private drawn: { x: number; y: number } | null = null;
+  private mode: 'docked' | 'right' | 'left' | null = null;
+  private drift = { x: 0, y: 0 };
+  private lastPlaced = 0;
+  /** Reduced motion: changes of place cut instead of gliding. */
+  reducedMotion = false;
 
   constructor(
     parent: HTMLElement,
@@ -56,6 +71,7 @@ export class AgentCard {
       this.el.hidden = true;
       this.id = null;
       this.html = '';
+      this.setHeld(false);
       return;
     }
     const it = row.item;
@@ -77,13 +93,58 @@ export class AgentCard {
     }
     if (entering) {
       this.id = it.surfaceId;
-      this.side = 'right';
       this.el.hidden = false;
-      this.el.classList.remove('card--in');
-      void this.el.offsetWidth;
-      this.el.classList.add('card--in');
+      this.setHeld(false);
+      this.enter();
     }
     refreshTimes(this.el);
+  }
+
+  /**
+   * Keeps a card that just opened out of sight while the camera flies to its
+   * person: on the way it would sit docked, then jump beside them as they come
+   * into view, then maybe change sides as the camera settles. It still takes its
+   * space, so the camera frames the person with room for it. `reveal` shows it.
+   */
+  hold() {
+    if (this.el.hidden) return;
+    this.setHeld(true);
+    this.el.classList.remove('card--in');
+  }
+
+  get waiting() {
+    return this.held;
+  }
+
+  /** At the last placement, the person was out of reach and the card sat docked at the edge. */
+  get docked() {
+    return this.mode === 'docked';
+  }
+
+  /** Shows a held card where it belongs now, with its usual entrance. */
+  reveal() {
+    if (!this.held) return;
+    this.setHeld(false);
+    this.enter();
+  }
+
+  private setHeld(on: boolean) {
+    this.held = on;
+    this.el.classList.toggle('card--held', on);
+  }
+
+  /**
+   * Starts fresh at its place (no glide from the previous one) and plays the
+   * entrance. The right side first: the camera frames the person with room there.
+   */
+  private enter() {
+    this.side = 'right';
+    this.drawn = null;
+    this.mode = null;
+    this.drift = { x: 0, y: 0 };
+    this.el.classList.remove('card--in');
+    void this.el.offsetWidth;
+    this.el.classList.add('card--in');
   }
 
   /**
@@ -103,6 +164,9 @@ export class AgentCard {
     const maxX = view.w - insets.right - MARGIN - w;
     const minY = insets.top + MARGIN;
     const maxY = view.h - insets.bottom - MARGIN - h;
+    const now = performance.now();
+    const dt = this.lastPlaced ? Math.min(0.1, (now - this.lastPlaced) / 1000) : 0;
+    this.lastPlaced = now;
     let x: number;
     let y: number;
     const docked = !anchor || anchor.x < insets.left || anchor.x > view.w - insets.right || anchor.y < insets.top || anchor.y > view.h - insets.bottom;
@@ -120,6 +184,24 @@ export class AgentCard {
       x = Math.max(minX, Math.min(maxX, x));
       y = Math.max(minY, Math.min(maxY, y));
     }
+    // A change of place (docking, undocking, changing sides) would move the card
+    // hundreds of pixels in one frame. Start the new place from where the card is
+    // drawn and let the difference fade, so it glides there; while it stays in one
+    // kind of place it follows the person directly, with no added lag.
+    const mode = docked ? 'docked' : this.side;
+    if (this.drawn && this.mode !== null && mode !== this.mode && !this.reducedMotion && !this.held) {
+      this.drift = { x: this.drawn.x - x, y: this.drawn.y - y };
+    }
+    this.mode = mode;
+    if (this.held || this.reducedMotion) this.drift = { x: 0, y: 0 };
+    else {
+      const k = Math.exp(-dt * GLIDE_RATE);
+      this.drift.x = Math.abs(this.drift.x * k) < 0.5 ? 0 : this.drift.x * k;
+      this.drift.y = Math.abs(this.drift.y * k) < 0.5 ? 0 : this.drift.y * k;
+    }
+    x += this.drift.x;
+    y += this.drift.y;
+    this.drawn = { x, y };
     this.el.classList.toggle('card--docked', docked);
     this.el.classList.toggle('card--left', !docked && this.side === 'left');
     this.el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;

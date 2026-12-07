@@ -21,6 +21,11 @@ import { AppState, type PanelId, type Settings, type WorldEvent } from './state'
 const PANEL_GAP = 12;
 /** Zooming out past this (metres from what you look at) closes the agent card. */
 const CLOSE_UP_LIMIT = 50;
+/**
+ * A card opened with a camera flight appears once this share of the move is done
+ * (about 0.85 s into the usual 1.2 s): the eased flight's last stretch barely moves.
+ */
+const CARD_REVEAL_AT = 0.95;
 
 export class App {
   readonly state = new AppState();
@@ -181,7 +186,9 @@ export class App {
     // Someone with no place in the city (a terminal, the 7th on a plot) opens straight in the side panel.
     const expanded = this.state.selected && this.state.expanded ? true : !inWorld;
     this.state.select(id, expanded);
-    if (inWorld) this.world?.focusAgent(id);
+    // The card opened in that render; it waits unseen until the camera has nearly
+    // landed (onFrame reveals it), so it never rides the flight across the screen.
+    if (inWorld && this.world?.focusAgent(id) && this.world.rig.flightProgress < CARD_REVEAL_AT) this.card.hold();
   }
 
   /** The 3D city failed to load after startup: agents open in the side panel, from the lists. */
@@ -280,6 +287,7 @@ export class App {
     const prev = this.applied;
     const reduced = s.motion === 'reduce' || (s.motion === 'system' && this.reduced.matches);
     this.root.classList.toggle('reduce-motion', reduced);
+    this.card.reducedMotion = reduced;
     const w = this.world;
     if (w) {
       if (force || prev.quality !== s.quality) w.setQuality(s.quality);
@@ -351,6 +359,13 @@ export class App {
             a.at = now;
           }
         }
+        // A card held for a flight shows once the camera has nearly landed and it
+        // can sit beside the person (on a long flight they're still off screen at
+        // that point; `docked` is from the last frame's placement), or when the
+        // flight is over, whatever the camera found. Revealed before placing, so
+        // its first visible frame is already where it will stay.
+        const flown = w.rig.flightProgress;
+        if (this.card.waiting && ((flown >= CARD_REVEAL_AT && !this.card.docked) || flown >= 1)) this.card.reveal();
         this.card.place(this.cardAnchor, view, this.insets);
       }
       if (this.edges) {
