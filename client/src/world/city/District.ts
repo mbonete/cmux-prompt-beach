@@ -42,7 +42,7 @@ import type { MeshStandardNodeMaterial } from 'three/webgpu';
 import { aoAtlas, mergeStatic, type MergeSource } from '../engine/merge';
 import { loadGLTF, loadJSON } from '../engine/assets';
 import { InstancedModel } from '../engine/instancer';
-import { perInstanceEmission } from '../engine/materials';
+import { levelEmission, perInstanceEmission } from '../engine/materials';
 import { Beam, PlotOutline, STATE_COLORS } from './markers';
 import { HANGOUT, PLOTS, PLOT_COUNT } from './layout';
 import { beachHeight } from '../env/ground';
@@ -172,6 +172,8 @@ export class District {
    */
   private readonly deskItems = new Map<string, { slot: number; matrix: Matrix4 }>();
   private deskModels: { laptop: InstancedModel; inUse: string[] } | null = null;
+  /** The same laptop as one plain model, for someone working with it on their lap (no table at their seat). */
+  private lapModel: Object3D | null = null;
   /** The highest roof in the district (world metres): a pick ray starts looking below it. */
   private tallest = 0;
   /**
@@ -486,6 +488,11 @@ export class District {
     return { ...s, kind: 'standing', position: beside };
   }
 
+  /** A laptop for someone's lap, or null until the desk laptops have loaded. Shares geometry and materials. */
+  lapLaptop(): Object3D | null {
+    return this.lapModel ? this.lapModel.clone() : null;
+  }
+
   /** Shows or puts away the laptop in front of a seat (someone sat down, or left). */
   setDeskItem(key: PlotKey, spot: number, on: boolean) {
     const id = `${key}:${spot}`;
@@ -570,6 +577,17 @@ export class District {
       }
       laptop.setCount(0);
       laptop.addTo(this.group);
+      const lap = light.clone(true);
+      lap.traverse((o) => {
+        const mesh = o as Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.material = (mesh.material as Material).clone();
+        if ((mesh.material as Material).name !== 'screen') return;
+        (mesh.material as unknown as { emissive: Color }).emissive = new Color(0x8fb8ff);
+        levelEmission(mesh, this.screensLevel);
+      });
+      this.lapModel = lap;
     } catch (err) {
       console.warn('Desk laptops failed to load', err);
       return;

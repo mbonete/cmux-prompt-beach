@@ -2,6 +2,7 @@ import {
   InstancedBufferAttribute,
   type InstancedMesh,
   type Material,
+  type Mesh,
   MeshStandardMaterial,
   MeshStandardNodeMaterial,
   type UniformNode,
@@ -53,4 +54,12 @@ export function perInstanceEmission(mesh: InstancedMesh, level: FloatUniform): I
   mat.emissiveNode = vec3(materialEmissive).mul(map).mul(lit).mul(level);
   mesh.material = mat;
   return attr;
+}
+
+/** The same for a single mesh, always lit: its emission times the shared level (time of day). */
+export function levelEmission(mesh: Mesh, level: FloatUniform) {
+  const mat = toNodeMaterial(mesh.material as Material);
+  const map = mat.emissiveMap ? vec3(texture(mat.emissiveMap, uv()).rgb) : vec3(1, 1, 1);
+  mat.emissiveNode = vec3(materialEmissive).mul(map).mul(level);
+  mesh.material = mat;
 }

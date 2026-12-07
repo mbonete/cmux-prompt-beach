@@ -108,6 +108,7 @@ export class People {
         taken.add(avatarId);
         const person = new Person(item.surfaceId, avatarId, spot, this.cast);
         person.reducedMotion = this.reducedMotion;
+        person.laptopOf = () => this.district.lapLaptop();
         const standAt = person.standPoint(new Vector3());
         if (standAt) person.roomToStand = this.district.roomToStand(item.plot, standAt.x, standAt.z, spot.position.y);
         this.district.setDeskItem(item.plot, item.spot, true);

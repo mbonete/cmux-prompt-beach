@@ -35,6 +35,12 @@ export const SHADOW_DISTANCE = 70;
 const up = new Vector3(0, 1, 0);
 const tmpV = new Vector3();
 const tmpQ = new Quaternion();
+const lapA = new Vector3();
+const lapB = new Vector3();
+const lapC = new Vector3();
+/** Where a lap laptop sits: this far from the hips toward the knees, and this high above the thigh joints. */
+const LAP_ALONG = 0.8;
+const LAP_LIFT = 0.075;
 
 export class Person {
   readonly root = new Group();
@@ -67,6 +73,10 @@ export class Person {
   private readonly skeleton: Skeleton;
   private readonly seatClip: number;
   reducedMotion = false;
+  /** Where a lap laptop comes from (People sets it); null until the desk laptops have loaded. */
+  laptopOf: (() => Object3D | null) | null = null;
+  private laptop: Object3D | null = null;
+  private readonly bones: Partial<Record<'lHip' | 'rHip' | 'lKnee' | 'rKnee', Bone>> = {};
   readonly ready: Promise<void>;
 
   constructor(
@@ -131,7 +141,10 @@ export class Person {
     });
     this.lods = this.lods.filter(Boolean);
     model.traverse((o) => {
-      if (!this.headBone && /Head$/.test(o.name) && (o as Bone).isBone) this.headBone = o as Bone;
+      if (!(o as Bone).isBone) return;
+      if (!this.headBone && /Head$/.test(o.name)) this.headBone = o as Bone;
+      const leg = /_(L|R)_(Thigh|Calf)$/.exec(o.name);
+      if (leg) this.bones[`${leg[1] === 'L' ? 'l' : 'r'}${leg[2] === 'Thigh' ? 'Hip' : 'Knee'}`] = o as Bone;
     });
     this.body.add(model);
     this.mixer = new AnimationMixer(model);
@@ -269,7 +282,10 @@ export class Person {
   private loopClip(mood: Mood): string {
     if (this.seated) {
       // Rocketbox's work_table is a standing lean; at a desk, forearms on the table reads as typing.
-      if (mood === 'work') return this.table ? 'sit_table_idle' : 'sitting_writing';
+      // Working always means a computer: forearms on the table by its laptop, or,
+      // with no table, hands resting on a laptop on their lap (see placeLaptop).
+      // (sitting_writing held the hands at the chest, as if writing on a pad.)
+      if (mood === 'work') return this.table ? 'sit_table_idle' : 'sit_chair_relaxed';
       // Waving from the seat: the wave sets the head and the waving arm, this clip
       // the rest, so it has to sit up. sit_table_relaxed leans on the table for
       // two thirds of its 44 s, and the wave then aimed at the floor; sit_table_idle
@@ -413,11 +429,45 @@ export class Person {
     this.yaw += angleDiff(this.yaw, target) * (this.reducedMotion ? 1 : 1 - Math.exp(-dt * 3));
     this.body.rotation.y = this.yaw;
 
+    this.placeLaptop();
+
     if (!this.busy && this.clock > this.variationAt && !this.reducedMotion) {
       const v = this.variation();
       this.variationAt = this.clock + 9 + Math.random() * 12;
       if (v && this.clips.has(v)) this.playOnce(v, () => this.continueMood(), false);
     }
+  }
+
+  /**
+   * Someone working on a seat without a table (a bench, a lounger, the steps)
+   * has a laptop on their lap: level, across both thighs, its screen near the
+   * knees facing them, under the hands of the seated pose. It follows the legs
+   * (placed from the hip and knee joints each frame), and is put away for
+   * anything else, including standing up or sitting down.
+   */
+  private placeLaptop() {
+    const want = this.mood === 'work' && this.seated && this.seatedSpot && !this.table && !this.busy;
+    if (want && !this.laptop) {
+      this.laptop = this.laptopOf?.() ?? null;
+      if (this.laptop) this.body.add(this.laptop);
+    }
+    if (!this.laptop) return;
+    this.laptop.visible = want;
+    const { lHip, rHip, lKnee, rKnee } = this.bones;
+    if (!want || !lHip || !rHip || !lKnee || !rKnee) return;
+    this.body.updateMatrixWorld();
+    const hip = this.jointIn(lHip, lapA).add(this.jointIn(rHip, lapB)).multiplyScalar(0.5);
+    const knee = this.jointIn(lKnee, lapB).add(this.jointIn(rKnee, lapC)).multiplyScalar(0.5);
+    // Most of the way down the thighs, on top of them (a thigh is about 15 cm thick).
+    this.laptop.position.lerpVectors(hip, knee, LAP_ALONG);
+    this.laptop.position.y = Math.max(hip.y, knee.y) + LAP_LIFT;
+    // Its screen is on its -Z side: turned to face them.
+    this.laptop.rotation.set(0, Math.atan2(knee.x - hip.x, knee.z - hip.z) + Math.PI, 0);
+  }
+
+  /** A joint's position in the body's frame. */
+  private jointIn(bone: Bone, out: Vector3): Vector3 {
+    return this.body.worldToLocal(bone.getWorldPosition(out));
   }
 
   dispose() {
