@@ -450,19 +450,21 @@ async function main() {
     return `${r.room}/${r.seats} seats have room to stand up from; here ${r.stood} stood to wave, ${r.waving} waved from their seat`;
   });
 
-  await check('a laptop or notes on the table in front of seated people, only while someone sits there', async () => {
+  await check('a laptop on the table in front of seated people, only while someone sits there', async () => {
     const r = await page.run(`${SETUP} const D = W.district; const M = D.deskModels;
-      // Drawn: in the front part of its instance list (only those are drawn), at its own table.
-      const shown = (item) => { if (item.slot < 0) return false; const mesh = item.kind === 'laptop' ? M.laptop.meshes[0] : M.notes; return item.slot < mesh.count; };
+      // Drawn: in the front part of the instance list (only those are drawn), at its own table.
+      const shown = (item) => item.slot >= 0 && item.slot < M.laptop.meshes[0].count;
       const sitting = new Set([...W.people.entries.values()].map((x) => x.plot + ':' + x.spot));
-      let laptops = 0, notes = 0, wrong = 0;
-      for (const [key, item] of D.deskItems) { const on = shown(item); if (on !== sitting.has(key)) wrong++; else if (on) item.kind === 'laptop' ? laptops++ : notes++; }
-      const drawn = M.laptop.meshes[0].count + M.notes.count;
-      return { items: D.deskItems.size, laptops, notes, wrong, drawn };`);
+      let inUse = 0, wrong = 0;
+      for (const [key, item] of D.deskItems) { const on = shown(item); if (on !== sitting.has(key)) wrong++; else if (on) inUse++; }
+      // Every desk and bar seat has its laptop.
+      let seats = 0; for (const p of D.plots.values()) p.spots.forEach((s, i) => { if (s && (s.kind === 'desk' || s.kind === 'stool')) seats++; });
+      return { items: D.deskItems.size, seats, inUse, wrong, drawn: M.laptop.meshes[0].count };`);
     expect(r.items > 0, 'no table found in front of any seat');
-    expect(r.wrong === 0, `${r.wrong} items shown at an empty seat, or missing where someone sits`);
-    expect(r.drawn === r.laptops + r.notes, `${r.drawn} drawn for ${r.laptops + r.notes} in use`);
-    return `${r.items} tables with a place for one; ${r.laptops} laptops and ${r.notes} notebooks in use`;
+    expect(r.items === r.seats, `${r.seats - r.items} of ${r.seats} desk and bar seats have no laptop`);
+    expect(r.wrong === 0, `${r.wrong} laptops shown at an empty seat, or missing where someone sits`);
+    expect(r.drawn === r.inUse, `${r.drawn} drawn for ${r.inUse} in use`);
+    return `${r.items} desk and bar seats, each with a laptop; ${r.inUse} in use`;
   });
 
   await check('left alone, the city stops drawing; input or a change brings it back', async () => {
