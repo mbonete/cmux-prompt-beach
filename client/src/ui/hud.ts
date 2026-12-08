@@ -109,7 +109,6 @@ export class Hud {
     if (s.connection === 'retrying') (text = 'Reconnecting…'), (tone = 'warn');
     else if (s.connection === 'offline') (text = 'No server: start it with npm start'), (tone = 'warn');
     else if (s.snap?.cmux && !s.snap.cmux.ok) (text = 'cmux is not answering'), (tone = 'warn');
-    else if (s.snap?.demo) (text = 'Demo'), (tone = 'demo');
     this.status.hidden = !text;
     this.status.textContent = text;
     this.status.className = `brand__status${tone ? ` brand__status--${tone}` : ''}`;

@@ -119,10 +119,6 @@
   pointer-events: auto;
 }
 
-.brand__status--demo {
-  color: #ffd9b8;
-}
-
 .brand__status--warn {
   color: #ffd166;
   border-color: rgb(255 209 102 / 0.35);
