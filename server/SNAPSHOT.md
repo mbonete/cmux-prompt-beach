@@ -150,6 +150,7 @@ One per cmux terminal. Terminals without an agent are `phase: "shell"`; they bel
   // new for world v2
   "plot": 0..31 | "hangout" | null,
   "spot": 0..5 | null,
+  "towel": 0..23 | null,
   "archived": false
 }
 ```
@@ -167,7 +168,7 @@ One per cmux terminal. Terminals without an agent are `phase: "shell"`; they bel
 - **`deadline`:** Feed decisions (non-null `requestId`) also have a `deadline` about 120 s after `since`. After that, cmux hands the decision back to the terminal.
 - **No `requestId`:** a question or plan without one was read from the transcript and cannot be answered from the page.
 
-#### Plot, spot, archived (new)
+#### Plot, spot, towel, archived (new)
 
 - **`plot`:**
   - `0`–`31`: the repo's own plot.
@@ -178,10 +179,14 @@ One per cmux terminal. Terminals without an agent are `phase: "shell"`; they bel
 - **`spot`:** the agent's place on its plot.
   - Each agent takes the lowest free spot (`0`–`5`) and keeps it while it lives.
   - A freed spot goes to the longest-waiting agent without one.
-  - The 7th agent and beyond on a plot get `null`: draw them as the "+N" sign.
+  - The 7th agent and beyond on a plot get `null`, and a towel instead.
   - An agent that disappears keeps its spot reserved for 2 minutes, in case it was a hiccup or a restart.
   - Spots belong to the repo, so they move with it when the repo moves to another plot.
   - Hidden (archived) agents have `spot: null` and give their spot up.
+- **`towel`:** for an agent past the plot's seats, its place in the towel row on the plot's floor (`null` while it has a spot).
+  - Taken and kept like spots: the lowest free one (`0`–`23`), reserved for 2 minutes if the agent disappears, given up when archived.
+  - When a spot frees up, the longest-waiting agent leaves its towel for it; the other towels stay where they are.
+  - The client lays the row out and draws as many as fit on that plot (2 to 8 on a building, about 20 at the beach bar). Agents whose towel is past the row are drawn as the "+N" sign.
 - **`archived`:** true when the session is archived **and** does not need you.
   - **Needs you** means `phase === "blocked"`, or `phase === "idle"` with `unread > 0` or a `question`.
   - An archived session that needs you shows up again with `archived: false`, and hides again once it no longer does.
@@ -203,6 +208,7 @@ One per cmux terminal. Terminals without an agent are `phase: "shell"`; they bel
 {
   "plotCount": 32,
   "spotsPerPlot": 6,
+  "towelsPerPlot": 24,
   "plots": {                         // keyed by repo key (item.repo.key); every repo that owns a plot or waits in overflow
     "/Users/…/storefront/.git": {
       "plot": 0,                     // 0..31, or "overflow" while it waits for a plot

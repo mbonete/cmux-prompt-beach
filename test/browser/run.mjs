@@ -432,8 +432,10 @@ async function main() {
         seats++; if (D.roomToStand(p.key, at.x, at.z, s.position.y)) room++;
       }
       let stood = 0, stayed = 0; const bad = [];
-      for (const e of W.people.entries.values()) { if (e.person.spot.kind !== 'standing') e.person.setMood('ask', true); }
-      for (const e of W.people.entries.values()) {
+      // People only: an agent on a towel (past the seats) has no body to stand up.
+      const people = [...W.people.entries.values()].filter((e) => e.spot !== null);
+      for (const e of people) { if (e.person.spot.kind !== 'standing') e.person.setMood('ask', true); }
+      for (const e of people) {
         const p = e.person; if (p.spot.kind === 'standing') continue;
         if (p.seated) { stayed++; continue; }
         stood++; const at = p.body.getWorldPosition(V());
@@ -441,7 +443,7 @@ async function main() {
       }
       // Those who stayed seated wave from the waist up. Checked at once: the next data update puts everyone back in
       // their real mood. (Someone mid-yawn takes the change when the yawn ends.)
-      const seatedAsk = [...W.people.entries.values()].map((e) => e.person).filter((p) => p.seated && p.spot.kind !== 'standing' && p.model && !p.busy);
+      const seatedAsk = people.map((e) => e.person).filter((p) => p.seated && p.spot.kind !== 'standing' && p.model && !p.busy);
       const still = seatedAsk.filter((p) => !(p.overlay?.isRunning() && p.overlay.getClip().tracks.some((t) => /UpperArm/.test(t.name)))).length;
       return { seats, room, stood, stayed, bad, waving: seatedAsk.length - still, still };`);
     expect(r.room > 0, 'no seat in the city has room to stand up from');
@@ -595,6 +597,32 @@ async function main() {
     expect(r.edges <= 8, `${r.edges} edge arrows (budget 8)`);
     expect(r.toasts <= 3, `${r.toasts} toasts at once`);
     return `max ${r.pops} icons, ${r.edges} arrows, crew badge ${r.crew ? 'shown' : 'missing'}`;
+  });
+
+  await check('past the seats: a towel each in the plot\'s row, "+N" past the row; a towel opens its card', async () => {
+    const r = await page.run(`${SETUP} const D = W.district;
+      const items = [...sb.app.state.rows.values()].map((x) => x.item).filter((i) => i.agent && !i.archived && i.phase !== 'shell' && i.plot !== null);
+      let towels = 0, over = 0, wrong = 0;
+      for (const i of items) {
+        if (i.spot !== null) continue;
+        const should = i.towel !== null && i.towel < D.towelCount(i.plot);
+        if (W.people.onTowel(i.surfaceId) !== should) wrong++;
+        should ? towels++ : over++;
+      }
+      const plus = [...document.querySelectorAll('.tag__more')].filter((e) => !e.hidden).reduce((n, e) => n + Number(e.textContent.slice(1)), 0);
+      const t = items.find((i) => W.people.onTowel(i.surfaceId));
+      sb.app.selectAgent(t.surfaceId);
+      await new Promise((x) => setTimeout(x, 2000));
+      const card = document.querySelector('.card'); const s = { x: 0, y: 0, behind: false };
+      const onScreen = W.screenOf(t.surfaceId, s) && !s.behind && s.x > 0 && s.x < innerWidth && s.y > 0 && s.y < innerHeight;
+      const shown = !card.hidden && getComputedStyle(card).visibility !== 'hidden' && card.dataset.id === t.surfaceId;
+      sb.app.state.select(null);
+      return { towels, over, wrong, plus, onScreen, shown };`);
+    expect(r.towels > 0, 'no agent on a towel (the swarm fills plots past their seats)');
+    expect(r.wrong === 0, `${r.wrong} agents shown on a towel or not, against their towel and the row's size`);
+    expect(r.plus === r.over, `"+N" labels add up to ${r.plus}, for ${r.over} agents past the rows`);
+    expect(r.onScreen && r.shown, 'selecting a towel agent did not land on it with its card open');
+    return `${r.towels} on towels, ${r.over} past the rows ("+N")`;
   });
 
   console.log('\nOver time');

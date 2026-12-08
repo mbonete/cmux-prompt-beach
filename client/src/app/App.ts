@@ -178,9 +178,13 @@ export class App {
     const row = this.state.row(id);
     if (!row) return;
     const inWorld = this.inWorld(row.item);
-    // Someone with no place in the city (a terminal, the 7th on a plot) opens straight in the side panel.
+    // Someone with no place in the city (a terminal, or past the seats and the
+    // towel row of a full plot) opens straight in the side panel, and the camera
+    // goes to their building so you see where they belong.
     const expanded = this.state.selected && this.state.expanded ? true : !inWorld;
     this.state.select(id, expanded);
+    const plot = row.item.plot;
+    if (!inWorld && plot !== null && row.item.agent && !row.item.archived && this.world && !this.worldFailed) this.world.focusPlot(plot);
     // The card opened in that render; it waits unseen until the camera lands
     // (onFrame reveals it), so it never rides the flight across the screen.
     if (inWorld && this.world?.focusAgent(id) && this.world.rig.flightProgress < 1) this.card.hold();
@@ -210,7 +214,7 @@ export class App {
   }
 
   private inWorld(it: Item) {
-    return Boolean(this.world && !this.worldFailed && it.agent && it.phase !== 'shell' && !it.archived && it.plot !== null && it.spot !== null);
+    return Boolean(this.world && !this.worldFailed && it.agent && it.phase !== 'shell' && !it.archived && this.world.hasPlace(it));
   }
 
   private rail(id: PanelId | null) {

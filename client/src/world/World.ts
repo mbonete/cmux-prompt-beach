@@ -35,7 +35,7 @@ import { People } from './agents/People';
 import { Life } from './life/Life';
 import { Director } from './director';
 import { DEFAULT_STALE_MS, laneOf, type Lane } from '../data/derive';
-import type { Snapshot, Tick } from '../data/types';
+import type { Item, Snapshot, Tick } from '../data/types';
 import { Overlay, type Pin } from '../ui/overlay';
 import { KIND_ICON, icon } from '../ui/icons';
 import { Sightlines } from './camera/sightlines';
@@ -604,10 +604,11 @@ export class World {
         this.plotTags.delete(plot);
       }
     }
-    // The 7th agent on a plot and beyond have no spot: the tag shows "+N".
+    // Past the seats, agents lie on towels in a row along the plot's front; past
+    // the row, the tag shows "+N".
     const extra = new Map<PlotKey, number>();
     for (const i of snap.items) {
-      if (i.agent && i.phase !== 'shell' && !i.archived && i.plot !== null && i.spot === null) extra.set(i.plot, (extra.get(i.plot) ?? 0) + 1);
+      if (i.agent && i.phase !== 'shell' && !i.archived && i.plot !== null && !this.hasPlace(i)) extra.set(i.plot, (extra.get(i.plot) ?? 0) + 1);
     }
     for (const [plot, w] of wanted) {
       let t = this.plotTags.get(plot);
@@ -761,27 +762,37 @@ export class World {
     // Face them from the street side when we're far off; keep the angle when already close.
     const close = this.rig.desired.target.distanceTo(p) < 40 && this.rig.desired.distance < 60;
     // ...unless a parasol, an awning or a palm is in the way from there: then the nearest clear angle.
-    const view = this.clearView(p, close ? yaw : 0);
-    this.rig.flyTo({ target: p.clone().setY(0.9), distance: FOCUS_DISTANCE, pitch: view.pitch, yaw: view.yaw }, seconds);
+    // A towel lies on the floor: aim at its laptop rather than where a seated chest would be.
+    const towel = this.people?.onTowel(id) ?? false;
+    const aim = (q: Vector3) => (towel ? q.setY(q.y + 0.3) : q.setY(0.9));
+    const view = this.clearView(p, close ? yaw : 0, towel ? [0.05, 0.3, 0.5] : [0.85, 1.2, 1.45]);
+    this.rig.flyTo({ target: aim(p.clone()), distance: FOCUS_DISTANCE, pitch: view.pitch, yaw: view.yaw }, seconds);
     const follow = new Vector3();
     this.rig.setFollow(() => {
       const q = this.people?.positionOf(id, follow);
-      return q ? q.setY(0.9) : null;
+      return q ? aim(q) : null;
     });
     return true;
   }
 
+  /** Whether an agent has a place in the city: a seat, or a towel in its plot's row. */
+  hasPlace(it: Item): boolean {
+    if (it.plot === null) return false;
+    return it.spot !== null || (it.towel !== null && this.district.towel(it.plot, it.towel) !== null);
+  }
+
   /**
    * The close-up angle nearest the preferred one (27° down, facing `baseYaw`)
-   * from which the person's chest and head are both in sight. Tries turning a
-   * little, then from higher up, then further round.
+   * from which the person's chest and head are both in sight (or a towel's
+   * laptop: `heights` above the ground). Tries turning a little, then from
+   * higher up, then further round.
    */
-  private clearView(p: Vector3, baseYaw: number): { yaw: number; pitch: number } {
+  private clearView(p: Vector3, baseYaw: number, heights: number[]): { yaw: number; pitch: number } {
     const base = { yaw: baseYaw, pitch: MathUtils.degToRad(27) };
     if (!this.sightlines.triangles) return base;
-    const target = p.clone().setY(0.9);
+    const target = heights[0] < 0.5 ? p.clone().setY(p.y + 0.3) : p.clone().setY(0.9);
     // A seated person: chest, head and the top of the head must all be in sight.
-    const points = [0.85, 1.2, 1.45].map((h) => p.clone().setY(p.y + h));
+    const points = heights.map((h) => p.clone().setY(p.y + h));
     // Where the camera will really be: the rig shifts it sideways to make room for the card.
     const perPx = (2 * FOCUS_DISTANCE * Math.tan(MathUtils.degToRad(this.rig.camera.fov / 2))) / Math.max(1, this.canvas.clientHeight);
     const side = (this.rig.shiftPx + this.rig.cardPx) * perPx;

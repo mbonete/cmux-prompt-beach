@@ -123,6 +123,53 @@ function box(w: number, h: number, d: number, x: number, y: number, z: number) {
   return g;
 }
 
+/** A sidewalk slab (centre and size, metres): what the ground draws, and what else must keep off them. */
+interface Slab {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+}
+const WALK_W = 2.2;
+/** Sidewalk kerb height (m): the slabs sit this far above the city floor. */
+export const CURB_H = 0.14;
+let slabs: Slab[] | null = null;
+
+/** Kerbed sidewalks along both sides of each street, interrupted at crossings. */
+function sidewalkSlabs(): Slab[] {
+  if (slabs) return slabs;
+  const out: Slab[] = [];
+  const nsCuts = STREETS_NS.map((s) => [s.x - s.width / 2 - WALK_W, s.x + s.width / 2 + WALK_W] as const);
+  const ewCuts = [
+    [BEACH_ROAD.z0 - WALK_W, BEACH_ROAD.z1 + WALK_W] as const,
+    ...STREETS_EW.map((s) => [s.z - s.width / 2 - WALK_W, s.z + s.width / 2 + WALK_W] as const),
+  ];
+  const ewLine = (z: number) => {
+    for (const [a, b] of spans(STREET_WEST, STREET_EAST, nsCuts)) out.push({ x: (a + b) / 2, z, w: b - a, d: WALK_W });
+  };
+  const nsLine = (x: number, end: number = CITY.z1) => {
+    for (const [a, b] of spans(BEACH_ROAD.z1, end, ewCuts)) out.push({ x, z: (a + b) / 2, w: WALK_W, d: b - a });
+  };
+  ewLine(BEACH_ROAD.z1 + WALK_W / 2);
+  for (const s of STREETS_EW) {
+    ewLine(s.z - s.width / 2 - WALK_W / 2);
+    ewLine(s.z + s.width / 2 + WALK_W / 2);
+  }
+  for (const s of STREETS_NS) {
+    nsLine(s.x - s.width / 2 - WALK_W / 2, s.frame ? FRAME_END + WALK_W : CITY.z1);
+    nsLine(s.x + s.width / 2 + WALK_W / 2, s.frame ? FRAME_END + WALK_W : CITY.z1);
+  }
+  return (slabs = out);
+}
+
+/**
+ * Whether a point (world x, z) is on a sidewalk, or within `margin` of one.
+ * They overlap the front of some plots; a plot's own floor map doesn't know them.
+ */
+export function onSidewalk(x: number, z: number, margin = 0): boolean {
+  return sidewalkSlabs().some((s) => Math.abs(x - s.x) < s.w / 2 + margin && Math.abs(z - s.z) < s.d / 2 + margin);
+}
+
 export function buildGround(): Group {
   const group = new Group();
   group.name = 'ground';
@@ -242,33 +289,7 @@ export function buildGround(): Group {
   roadMesh.name = 'roads';
   group.add(roadMesh);
 
-  // Kerbed sidewalks along both sides of each street, interrupted at crossings.
-  const walks: BufferGeometry[] = [];
-  const walkW = 2.2;
-  const curbH = 0.14;
-  const xMin = STREET_WEST;
-  const xMax = STREET_EAST;
-  const zMax = CITY.z1;
-  const nsCuts = STREETS_NS.map((s) => [s.x - s.width / 2 - walkW, s.x + s.width / 2 + walkW] as const);
-  const ewCuts = [
-    [BEACH_ROAD.z0 - walkW, BEACH_ROAD.z1 + walkW] as const,
-    ...STREETS_EW.map((s) => [s.z - s.width / 2 - walkW, s.z + s.width / 2 + walkW] as const),
-  ];
-  const ewLine = (z: number) => {
-    for (const [a, b] of spans(xMin, xMax, nsCuts)) walks.push(box(b - a, curbH, walkW, (a + b) / 2, CITY_Y, z));
-  };
-  const nsLine = (x: number, end: number = zMax) => {
-    for (const [a, b] of spans(BEACH_ROAD.z1, end, ewCuts)) walks.push(box(walkW, curbH, b - a, x, CITY_Y, (a + b) / 2));
-  };
-  ewLine(BEACH_ROAD.z1 + walkW / 2);
-  for (const s of STREETS_EW) {
-    ewLine(s.z - s.width / 2 - walkW / 2);
-    ewLine(s.z + s.width / 2 + walkW / 2);
-  }
-  for (const s of STREETS_NS) {
-    nsLine(s.x - s.width / 2 - walkW / 2, s.frame ? FRAME_END + walkW : zMax);
-    nsLine(s.x + s.width / 2 + walkW / 2, s.frame ? FRAME_END + walkW : zMax);
-  }
+  const walks: BufferGeometry[] = sidewalkSlabs().map((s) => box(s.w, CURB_H, s.d, s.x, CITY_Y, s.z));
   const walkMesh = new Mesh(mergeGeometries(walks), groundMaterial(textureSet('concrete', 1.8), new Color(0xf0ebe4)));
   walkMesh.receiveShadow = true;
   walkMesh.name = 'sidewalks';

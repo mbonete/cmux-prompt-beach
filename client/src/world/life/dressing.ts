@@ -17,7 +17,7 @@ const one = new Vector3(1, 1, 1);
 const p = new Vector3();
 
 const PASTEL = [0xf6b8b0, 0xa9e0cf, 0xf8d79a, 0xa8c9ec, 0xd2bdf0, 0xf7c19a, 0xb8e3a2].map((h) => new Color(h));
-const CANVAS = [0xe8553f, 0x2a9d8f, 0xf2a541, 0x3d7cc9, 0xef7b98, 0x58b368, 0xf4d35e, 0x7b5ea7].map((h) => new Color(h));
+export const CANVAS = [0xe8553f, 0x2a9d8f, 0xf2a541, 0x3d7cc9, 0xef7b98, 0x58b368, 0xf4d35e, 0x7b5ea7].map((h) => new Color(h));
 
 export interface Placement {
   x: number;

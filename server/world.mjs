@@ -16,6 +16,10 @@ const DAY = 24 * 60 * MIN;
 
 export const PLOT_COUNT = 32;
 export const SPOTS_PER_PLOT = 6;
+// Past the seats, an agent gets a towel on the plot's floor (its laptop on it): a
+// numbered place in a row the client lays out, as many as fit there. More than the
+// widest row holds (the beach bar's, about 20) is never drawn.
+export const TOWELS_PER_PLOT = 24;
 export const HANGOUT = 'hangout';
 export const OVERFLOW = 'overflow';
 export const PLOT_TTL_MS = 7 * DAY; // a repo unseen this long frees its plot
@@ -90,7 +94,8 @@ export function sanitizeState(raw, now = Date.now()) {
   for (const [key, a] of agents) {
     if (!key || key.length > 300 || !a || typeof a !== 'object' || typeof a.group !== 'string' || a.group.length > 4200) continue;
     const spot = Number.isInteger(a.spot) && a.spot >= 0 && a.spot < SPOTS_PER_PLOT ? a.spot : null;
-    s.agents[key] = { group: renamed.get(a.group) ?? a.group, spot, firstSeen: num(a.firstSeen, now) };
+    const towel = spot === null && Number.isInteger(a.towel) && a.towel >= 0 && a.towel < TOWELS_PER_PLOT ? a.towel : null;
+    s.agents[key] = { group: renamed.get(a.group) ?? a.group, spot, towel, firstSeen: num(a.firstSeen, now) };
   }
   const archived = raw.archived && typeof raw.archived === 'object' ? Object.entries(raw.archived).slice(0, MAX_ARCHIVED) : [];
   for (const [sessionId, at] of archived) if (SESSION_ID_RE.test(sessionId) && Number.isFinite(at)) s.archived[sessionId] = at;
@@ -199,6 +204,7 @@ export function createWorld({ file = null, fallbackFile = null, initial = null, 
     return {
       plotCount: PLOT_COUNT,
       spotsPerPlot: SPOTS_PER_PLOT,
+      towelsPerPlot: TOWELS_PER_PLOT,
       plots,
       free: Array.from({ length: PLOT_COUNT }, (_, i) => i).filter((i) => !used.has(i)),
       archived: Object.entries(state.archived).map(([sessionId, at]) => ({ sessionId, at: iso(at) })),
@@ -283,12 +289,14 @@ export function createWorld({ file = null, fallbackFile = null, initial = null, 
       else if (repo) plot = repoPlot;
       const sid = it.agent?.sessionId ? String(it.agent.sessionId) : null;
       const archived = Boolean(sid && state.archived[sid] != null && !needsYou(it));
-      return { ...it, plot, spot: null, archived };
+      return { ...it, plot, spot: null, towel: null, archived };
     });
 
     // 6. Spots, per plot. A numbered plot's spots belong to its repo (they move with it);
     //    the hangout is shared (sessions outside a repo, and repos waiting for a plot). Visible agents keep their spot; archived ones give
-    //    it up at once; ones that disappear keep it for a short grace period.
+    //    it up at once; ones that disappear keep it for a short grace period. Agents past the seats get
+    //    a towel the same way; when a seat frees up, the longest-waiting one leaves its towel for it and
+    //    the other towels stay put.
     const groupOf = (it) => (Number.isInteger(it.plot) ? `repo:${it.repo.key}` : it.plot);
     const visible = out.filter((it) => it.agent && !it.archived && it.plot !== null);
     const hidden = new Set(out.filter((it) => it.agent && it.archived).map(agentKeyOf));
@@ -300,11 +308,12 @@ export function createWorld({ file = null, fallbackFile = null, initial = null, 
       const group = groupOf(it);
       const a = state.agents[key];
       if (!a) {
-        state.agents[key] = { group, spot: null, firstSeen: now };
+        state.agents[key] = { group, spot: null, towel: null, firstSeen: now };
         dirty = true;
       } else if (a.group !== group) {
         a.group = group;
         a.spot = null;
+        a.towel = null;
         dirty = true;
       }
     }
@@ -312,8 +321,9 @@ export function createWorld({ file = null, fallbackFile = null, initial = null, 
       if (seen.has(key)) continue;
       if (hidden.has(key)) {
         missingSince.delete(key);
-        if (a.spot !== null) {
+        if (a.spot !== null || a.towel !== null) {
           a.spot = null;
+          a.towel = null;
           dirty = true;
         }
         continue;
@@ -327,29 +337,57 @@ export function createWorld({ file = null, fallbackFile = null, initial = null, 
     }
     const taken = new Map(); // group -> Set of spots
     const takenIn = (group) => taken.get(group) || taken.set(group, new Set()).get(group);
+    const towels = new Map(); // group -> Set of towels
+    const towelsIn = (group) => towels.get(group) || towels.set(group, new Set()).get(group);
     for (const a of Object.values(state.agents)) {
-      if (a.spot === null) continue;
-      const set = takenIn(a.group);
-      if (set.has(a.spot)) {
-        a.spot = null; // two agents on one spot: only possible with a hand-edited file
-        dirty = true;
-      } else {
-        set.add(a.spot);
+      a.towel ??= null;
+      if (a.spot !== null) {
+        const set = takenIn(a.group);
+        if (set.has(a.spot)) {
+          a.spot = null; // two agents on one spot: only possible with a hand-edited file
+          dirty = true;
+        } else {
+          set.add(a.spot);
+        }
+      }
+      if (a.towel !== null) {
+        const set = towelsIn(a.group);
+        if (a.spot !== null || set.has(a.towel)) {
+          a.towel = null;
+          dirty = true;
+        } else {
+          set.add(a.towel);
+        }
       }
     }
-    const needSpot = [...new Set(visible.map(agentKeyOf))]
-      .filter((key) => state.agents[key].spot === null)
-      .sort((x, y) => state.agents[x].firstSeen - state.agents[y].firstSeen);
-    for (const key of needSpot) {
+    const queue = [...new Set(visible.map(agentKeyOf))].sort((x, y) => state.agents[x].firstSeen - state.agents[y].firstSeen);
+    for (const key of queue) {
       const a = state.agents[key];
+      if (a.spot !== null) continue;
       const spot = lowestFree(takenIn(a.group), SPOTS_PER_PLOT);
-      if (spot !== null) {
-        a.spot = spot;
-        takenIn(a.group).add(spot);
-        dirty = true;
+      if (spot === null) continue;
+      a.spot = spot;
+      takenIn(a.group).add(spot);
+      if (a.towel !== null) {
+        towelsIn(a.group).delete(a.towel);
+        a.towel = null;
       }
+      dirty = true;
     }
-    for (const it of visible) it.spot = state.agents[agentKeyOf(it)].spot;
+    for (const key of queue) {
+      const a = state.agents[key];
+      if (a.spot !== null || a.towel !== null) continue;
+      const towel = lowestFree(towelsIn(a.group), TOWELS_PER_PLOT);
+      if (towel === null) continue;
+      a.towel = towel;
+      towelsIn(a.group).add(towel);
+      dirty = true;
+    }
+    for (const it of visible) {
+      const a = state.agents[agentKeyOf(it)];
+      it.spot = a.spot;
+      it.towel = a.towel;
+    }
 
     // 7. The summary the client draws plots and the Projects and Archive views from.
     const visibleByRepo = new Map();

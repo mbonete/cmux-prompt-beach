@@ -7,15 +7,21 @@ import type { Overlay, Pin } from '../../ui/overlay';
 import type { District, PlotKey } from '../city/District';
 import type { Cast } from './cast';
 import { type Mood, Person, SHADOW_DISTANCE } from './Person';
+import { TOWEL_TINTS, Towel } from './Towel';
 import { behindCamera } from '../engine/behind';
 
 // Keeps one Person per live agent, at its plot and spot, with a badge saying
-// how they need you and small pop-ups for each tool call.
+// how they need you and small pop-ups for each tool call. An agent past its
+// plot's seats gets a Towel (its laptop on a towel in the row along the plot's
+// front) in the person's place, with everything else the same.
 
 interface Entry {
-  person: Person;
+  person: Person | Towel;
   plot: PlotKey;
-  spot: number;
+  /** Seat index, or null on a towel. */
+  spot: number | null;
+  /** Towel index, or null in a seat. */
+  towel: number | null;
   /** Badge (needs you) and name label, pinned above the head. */
   badge: Pin;
   ask: Ask | null;
@@ -87,9 +93,12 @@ export class People {
     const taken = new Set([...this.entries.values()].map((e) => e.person.avatarId));
 
     for (const item of items) {
-      if (!item.agent || item.phase === 'shell' || item.archived || item.plot === null || item.spot === null) continue;
-      const spot = this.district.spot(item.plot, item.spot);
-      if (!spot) continue;
+      if (!item.agent || item.phase === 'shell' || item.archived || item.plot === null) continue;
+      const spot = item.spot !== null ? this.district.spot(item.plot, item.spot) : null;
+      const towelAt = !spot && item.towel !== null ? this.district.towel(item.plot, item.towel) : null;
+      if (!spot && !towelAt) continue;
+      const seatIndex = spot ? item.spot : null;
+      const towelIndex = spot ? null : item.towel;
       live.add(item.surfaceId);
       const lane = laneOf(item, now, staleMs);
       const ask = askOf(item, lane);
@@ -98,27 +107,35 @@ export class People {
       // Moving to another seat or plot rebuilds the person: they keep their look
       // (picking again counted their own avatar as taken and gave them another).
       let keepAvatar: string | null = null;
-      if (e && (e.plot !== item.plot || e.spot !== item.spot)) {
-        keepAvatar = e.person.avatarId;
+      if (e && (e.plot !== item.plot || e.spot !== seatIndex || e.towel !== towelIndex)) {
+        keepAvatar = e.person.avatarId || null;
         this.remove(item.surfaceId);
         e = undefined;
       }
       if (!e) {
-        const avatarId = keepAvatar ?? this.cast.pick(item.agent.sessionId, taken);
-        taken.add(avatarId);
-        const person = new Person(item.surfaceId, avatarId, spot, this.cast);
-        person.reducedMotion = this.reducedMotion;
-        person.laptopOf = () => this.district.lapLaptop();
-        const standAt = person.standPoint(new Vector3());
-        if (standAt) person.roomToStand = this.district.roomToStand(item.plot, standAt.x, standAt.z, spot.position.y);
-        this.district.setDeskItem(item.plot, item.spot, true);
+        let person: Person | Towel;
+        if (spot) {
+          const avatarId = keepAvatar ?? this.cast.pick(item.agent.sessionId, taken);
+          taken.add(avatarId);
+          const p = new Person(item.surfaceId, avatarId, spot, this.cast);
+          p.reducedMotion = this.reducedMotion;
+          p.laptopOf = () => this.district.lapLaptop();
+          const standAt = p.standPoint(new Vector3());
+          if (standAt) p.roomToStand = this.district.roomToStand(item.plot, standAt.x, standAt.z, spot.position.y);
+          this.district.setDeskItem(item.plot, item.spot!, true);
+          person = p;
+        } else {
+          const t = new Towel(item.surfaceId, towelAt!, this.towelTint(item.agent.sessionId, item.plot, towelAt!.position));
+          t.laptopOf = () => this.district.lapLaptop();
+          person = t;
+        }
         this.scene.add(person.root);
         const el = document.createElement('div');
         el.className = 'agent';
         el.innerHTML = '<span class="badge"></span><span class="agent__name"></span><span class="agent__crew" hidden></span>';
         el.dataset.id = item.surfaceId;
         const badge = this.overlay.add(el, new Vector3(), { lift: 4, maxDistance: 320, kind: 'badge' });
-        e = { person, plot: item.plot, spot: item.spot, badge, ask: null, lane, title: '', named: false, crew: 0, pop: null };
+        e = { person, plot: item.plot, spot: seatIndex, towel: towelIndex, badge, ask: null, lane, title: '', named: false, crew: 0, pop: null };
         this.entries.set(item.surfaceId, e);
         person.setMood(moodFor(lane, null), true);
       } else {
@@ -230,13 +247,34 @@ export class People {
     }
   }
 
+  /**
+   * A towel's colour: the agent's own pick from the beach's colours, moved on
+   * until it differs from the towels lying next to it.
+   */
+  private towelTint(sessionId: string, plot: PlotKey, at: Vector3): number {
+    const near = new Set<number>();
+    for (const e of this.entries.values()) {
+      if (e.plot === plot && e.person instanceof Towel && e.person.root.position.distanceTo(at) < 1.6) near.add(e.person.tint);
+    }
+    let tint = 0;
+    for (let i = 0; i < sessionId.length; i++) tint = (tint * 31 + sessionId.charCodeAt(i)) >>> 0;
+    tint %= TOWEL_TINTS;
+    for (let k = 0; k < TOWEL_TINTS && near.has(tint); k++) tint = (tint + 3) % TOWEL_TINTS;
+    return tint;
+  }
+
+  /** Whether an agent is shown by a towel rather than a person. */
+  onTowel(surfaceId: string): boolean {
+    return this.entries.get(surfaceId)?.person instanceof Towel;
+  }
+
   /** The person nearest the pointer on screen, if close enough to mean them. */
   pick(camera: Camera, ndc: Vector2, w: number, h: number): string | null {
     let best: string | null = null;
     let bestD = Infinity;
     for (const [id, e] of this.entries) {
       tmp.copy(e.person.root.position);
-      tmp.y += 0.95;
+      tmp.y += e.person instanceof Towel ? 0.25 : 0.95;
       const dist = camera.position.distanceTo(tmp);
       ndcV.copy(tmp).project(camera);
       if (behindCamera(camera, tmp)) continue;
@@ -267,7 +305,7 @@ export class People {
     const e = this.entries.get(id);
     if (!e) return;
     e.person.dispose();
-    if (e.plot !== null && e.spot !== null) this.district.setDeskItem(e.plot, e.spot, false);
+    if (e.spot !== null) this.district.setDeskItem(e.plot, e.spot, false);
     if (e.pop) this.dropPop(e, e.pop);
     this.overlay.remove(e.badge);
     this.entries.delete(id);
@@ -292,7 +330,7 @@ export class People {
    */
   anchorOf(surfaceId: string, out: Vector3): Vector3 | null {
     const e = this.entries.get(surfaceId);
-    return e ? out.copy(e.person.root.position).setY(e.person.root.position.y + 1.7) : null;
+    return e ? out.copy(e.person.root.position).setY(e.person.root.position.y + (e.person instanceof Towel ? 0.9 : 1.7)) : null;
   }
 
   headOf(surfaceId: string): Vector3 | null {

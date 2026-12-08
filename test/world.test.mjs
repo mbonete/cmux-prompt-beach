@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile, mkdir } from 'node:fs/
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { PLOT_COUNT, PLOT_TTL_MS, SPOT_GRACE_MS, createWorld, needsYou, sanitizeState } from '../server/world.mjs';
+import { PLOT_COUNT, PLOT_TTL_MS, SPOT_GRACE_MS, TOWELS_PER_PLOT, createWorld, needsYou, sanitizeState } from '../server/world.mjs';
 
 const MIN = 60 * 1000;
 const DAY = 24 * 60 * MIN;
@@ -140,6 +140,46 @@ describe('spots', () => {
     it = byId(w.apply(snap(...without1and2, agent(9, 'a')), T0 + 2 * MIN + SPOT_GRACE_MS + 2));
     assert.equal(it[9].spot, null);
     assert.equal(it[7].spot, null);
+  });
+
+  test('past the six seats, agents get towels 0, 1, 2... in arrival order', () => {
+    const w = createWorld({ log: quiet });
+    const items = Array.from({ length: 10 }, (_, i) => agent(i, 'a'));
+    const it = byId(w.apply(snap(...items), T0));
+    assert.deepEqual(items.map((x, i) => it[i].spot), [0, 1, 2, 3, 4, 5, null, null, null, null]);
+    assert.deepEqual(items.map((x, i) => it[i].towel), [null, null, null, null, null, null, 0, 1, 2, 3]);
+    // Another repo counts its own towels.
+    const b = byId(w.apply(snap(...items, ...Array.from({ length: 7 }, (_, i) => agent(20 + i, 'b'))), T0 + 1000));
+    assert.equal(b[26].towel, 0);
+    assert.equal(b[9].towel, 3, 'nobody in repo a moved');
+  });
+
+  test('a freed seat goes to the longest-waiting towel; the other towels stay put, and a newcomer takes the free towel', () => {
+    const w = createWorld({ log: quiet });
+    const items = Array.from({ length: 9 }, (_, i) => agent(i, 'a'));
+    w.apply(snap(...items), T0);
+    const without2 = items.filter((_, i) => i !== 2);
+    let it = byId(w.apply(snap(...without2), T0 + MIN));
+    assert.deepEqual([6, 7, 8].map((i) => it[i].towel), [0, 1, 2], 'seat 2 is still reserved');
+    it = byId(w.apply(snap(...without2, agent(9, 'a')), T0 + MIN + SPOT_GRACE_MS + 1));
+    assert.equal(it[6].spot, 2);
+    assert.equal(it[6].towel, null, 'off the towel once seated');
+    assert.deepEqual([7, 8].map((i) => it[i].towel), [1, 2], 'the other towels did not move');
+    assert.equal(it[9].towel, 0, 'the newcomer takes the towel left free');
+    assert.equal(it[9].spot, null);
+  });
+
+  test(`no more than ${TOWELS_PER_PLOT} towels a plot; an archived agent gives its towel up`, () => {
+    const w = createWorld({ log: quiet });
+    const items = Array.from({ length: 6 + TOWELS_PER_PLOT + 2 }, (_, i) => agent(i, 'a'));
+    let it = byId(w.apply(snap(...items), T0));
+    const last = 6 + TOWELS_PER_PLOT;
+    assert.equal(it[last - 1].towel, TOWELS_PER_PLOT - 1);
+    assert.equal(it[last].towel, null);
+    w.archive('session-7', T0 + 1000);
+    it = byId(w.apply(snap(...items), T0 + 2000));
+    assert.equal(it[7].towel, null);
+    assert.equal(it[last].towel, 1, 'the first one waiting takes the towel 7 left');
   });
 
   test('order of items in the snapshot does not move anyone', () => {

@@ -45,7 +45,7 @@ import { InstancedModel } from '../engine/instancer';
 import { levelEmission, perInstanceEmission } from '../engine/materials';
 import { Beam, PlotOutline, STATE_COLORS } from './markers';
 import { HANGOUT, PLOTS, PLOT_COUNT } from './layout';
-import { beachHeight } from '../env/ground';
+import { beachHeight, onSidewalk } from '../env/ground';
 
 // The plots: a fixed building per plot (authored), always present. A vacant
 // plot sits shuttered and dark; when a repo moves in its windows and neon come
@@ -172,6 +172,11 @@ export class District {
    */
   private readonly deskItems = new Map<string, { slot: number; matrix: Matrix4 }>();
   private deskModels: { laptop: InstancedModel; inUse: string[] } | null = null;
+  /**
+   * Where agents past a plot's seats get a towel (with their laptop on it): one
+   * row along the plot's front, centre first, then alternating outward.
+   */
+  private readonly towelRows = new Map<PlotKey, { position: Vector3; quaternion: Quaternion }[]>();
   /** The same laptop as one plain model, for someone working with it on their lap (no table at their seat). */
   private lapModel: Object3D | null = null;
   /** The highest roof in the district (world metres): a pick ray starts looking below it. */
@@ -304,6 +309,7 @@ export class District {
     this.buildPools(poolSpots);
     await this.placeProps(propPlacements);
     // (Only laptops the city actually shows: the kit's own are among the props left off.)
+    for (const p of this.plots.values()) this.planTowels(p);
     await this.placeDeskItems((propPlacements.get('classic_laptop') ?? []).map(({ m }) => new Vector3().setFromMatrixPosition(m)));
   }
 
@@ -780,6 +786,104 @@ export class District {
     return this.plots.get(key)?.spots[index] ?? null;
   }
 
+  /** A towel place on a plot (world position, facing the plot's front), or null past the row. */
+  towel(key: PlotKey, index: number): { position: Vector3; quaternion: Quaternion } | null {
+    return this.towelRows.get(key)?.[index] ?? null;
+  }
+
+  /** How many towels fit in a plot's row. */
+  towelCount(key: PlotKey): number {
+    return this.towelRows.get(key)?.length ?? 0;
+  }
+
+  /**
+   * Lays out a plot's towel row: the beach's own towels (0.85 x 1.7 m), long
+   * side front to back, side by side. A place is clear when the floor under the
+   * whole towel is flat (by the 0.25 m floor map), off the street's sidewalk,
+   * nothing of the building is overhead, and it keeps a metre from every seat
+   * and clear of the palms. On a
+   * numbered plot the row runs along the front, just inside the neon outline, or
+   * further in where a fence or a terrace leaves too little room there (the deco
+   * hotel's); at the beach bar it runs along the sand in front of the deck, just
+   * past the bar's neon outline. The
+   * first candidate row with at least 80% of the most any row holds wins. Each
+   * stretch of clear floor is filled from its middle, and the places are
+   * numbered from the plot's centre outward.
+   */
+  private planTowels(p: PlotRuntime) {
+    const grid = this.heights.get(p.type);
+    if (!grid) return;
+    const hangout = p.key === 'hangout';
+    const local = (arr: Float32Array, step: number, w: number, d: number, x: number, z: number) => {
+      const gx = Math.floor((x + HALF_W) / step);
+      const gz = Math.floor((z + HALF_D) / step);
+      return gx < 0 || gz < 0 || gx >= w || gz >= d ? -Infinity : arr[gz * w + gx];
+    };
+    const floorAt = (x: number, z: number) => {
+      const h = local(grid.low, LOW, LOW_W, LOW_D, x, z);
+      return h === -Infinity ? 0 : h;
+    };
+    const inPlot = (v: Vector3) => v.applyMatrix4(p.inverse);
+    const seats = p.spots.filter(Boolean).map((s) => inPlot(s.position.clone()));
+    const palms = this.palmSpots.map((s) => inPlot(s.position.clone())).filter((v) => Math.abs(v.x) < 15 && Math.abs(v.z) < 14);
+    const toWorld = new Vector3();
+    const apart = (v: Vector3, cx: number, cz: number) => Math.hypot(Math.max(0, Math.abs(v.x - cx) - TOWEL_W / 2), Math.max(0, Math.abs(v.z - cz) - TOWEL_D / 2));
+    const clear = (cx: number, cz: number) => {
+      const floor = floorAt(cx, cz);
+      for (let i = 0; i <= 4; i++)
+        for (let j = 0; j <= 4; j++) {
+          const x = cx + (i / 4 - 0.5) * TOWEL_W;
+          const z = cz + (j / 4 - 0.5) * TOWEL_D;
+          if (Math.abs(floorAt(x, z) - floor) > 0.06) return false;
+          if (local(grid.fine, FINE, FINE_W, FINE_D, x, z) > floor + 0.3) return false;
+          // The street's sidewalk reaches into the front of some plots, 14 cm up: not in the floor map.
+          toWorld.set(x, 0, z).applyMatrix4(p.world);
+          if (onSidewalk(toWorld.x, toWorld.z, 0.1)) return false;
+        }
+      return seats.every((v) => apart(v, cx, cz) >= 1) && palms.every((v) => apart(v, cx, cz) >= 0.6);
+    };
+    const half = (hangout ? 11 : 9.55) - TOWEL_W / 2;
+    const row = (cz: number) => {
+      const xs: number[] = [];
+      let start: number | null = null;
+      const close = (end: number) => {
+        if (start === null) return;
+        const n = Math.floor((end - start) / (TOWEL_W + TOWEL_GAP) + 1e-6) + 1;
+        const first = (start + end) / 2 - ((n - 1) * (TOWEL_W + TOWEL_GAP)) / 2;
+        for (let k = 0; k < n; k++) xs.push(first + k * (TOWEL_W + TOWEL_GAP));
+        start = null;
+      };
+      let last = -half;
+      for (let x = -half; x <= half + 1e-6; x += 0.1) {
+        if (clear(x, cz)) {
+          start ??= x;
+          last = x;
+        } else close(last);
+      }
+      close(last);
+      return xs;
+    };
+    // Front edges to try: a numbered plot from just inside its outline inward; the
+    // beach bar from just outside its outline out onto the sand (between the deck
+    // and the outline there's 1.2 m of sand, less than a towel).
+    const fronts: number[] = [];
+    if (hangout) for (let f = 7.9 + TOWEL_D; f <= 12; f += 0.25) fronts.push(f);
+    else for (let f = 7.55; f >= 3.5; f -= 0.25) fronts.push(f);
+    const rows = fronts.map((f) => ({ cz: f - TOWEL_D / 2, xs: row(f - TOWEL_D / 2) }));
+    const most = Math.max(0, ...rows.map((r) => r.xs.length));
+    const pick = rows.find((r) => r.xs.length > 0 && r.xs.length >= most * 0.8);
+    if (!pick) return;
+    const turn = new Quaternion().setFromRotationMatrix(p.world);
+    const places = pick.xs
+      .sort((a, b) => Math.abs(a) - Math.abs(b) || a - b)
+      .map((x) => {
+        const position = new Vector3(x, floorAt(x, pick.cz), pick.cz).applyMatrix4(p.world);
+        if (hangout) position.y = beachHeight(position.z, position.x);
+        return { position, quaternion: turn.clone() };
+      });
+    this.towelRows.set(p.key, places);
+  }
+
   tagAnchor(key: PlotKey): Vector3 | null {
     return this.plots.get(key)?.tag ?? null;
   }
@@ -858,6 +962,10 @@ const LOUNGER_HALF_WIDTH = 0.36;
  * lowered all the way, the feet sank into the ground; halfway, neither shows.
  */
 const LOUNGER_EDGE_SEAT = 0.385;
+/** A towel place: the beach's own towel model (0.85 x 1.7 m), with this much floor between two. */
+const TOWEL_W = 0.85;
+const TOWEL_D = 1.7;
+const TOWEL_GAP = 0.25;
 const ONE = new Vector3(1, 1, 1);
 /** The footprint of someone standing: the centre and a ring 0.2 m out (body and feet). When unsure, they stay seated. */
 const ROOM = [[0, 0], [0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2], [0.14, 0.14], [-0.14, 0.14], [0.14, -0.14], [-0.14, -0.14]] as const;

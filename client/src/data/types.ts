@@ -63,6 +63,8 @@ export interface Item {
   crew?: number;
   plot: PlotRef;
   spot: number | null;
+  /** Past the plot's seats: its place in the towel row on the plot's floor (as many as fit; the rest are "+N"). */
+  towel: number | null;
   archived: boolean;
 }
 
@@ -80,6 +82,7 @@ export interface WorldPlot {
 export interface WorldState {
   plotCount: number;
   spotsPerPlot: number;
+  towelsPerPlot: number;
   plots: Record<string, WorldPlot>;
   free: number[];
   archived: { sessionId: string; at: string }[];
