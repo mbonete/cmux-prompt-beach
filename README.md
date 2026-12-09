@@ -19,10 +19,10 @@ It needs Node 20 or later. `npm start` runs `server.mjs` with Node's built-in mo
 
 ### Start it with cmux
 
-To have it running whenever cmux is open, add this to `~/.zshrc` (or your shell's startup file), with the path to your clone:
+To have it running whenever cmux is open, add this to `~/.zshrc` (or `~/.bashrc` if you use bash), with the path to your clone:
 
 ```bash
-if [[ -n $CMUX_SOCKET_PATH ]]; then ~/code/cmux-prompt-beach/tools/autostart.sh &>/dev/null &!; fi
+if [ -n "$CMUX_SOCKET_PATH" ]; then (~/code/cmux-prompt-beach/tools/autostart.sh >/dev/null 2>&1 &); fi
 ```
 
 When cmux opens (or you open a cmux terminal), `tools/autostart.sh` starts the server in the background if it isn't running yet, and opens the page in your browser unless a tab already has it. It keeps one server per cmux run: after cmux restarts, the old server is replaced so the new one is started inside the new cmux. Closing the terminal doesn't stop it. A server you started yourself with `npm start` is left alone. The log is in `~/.local/state/prompt-beach/server.log`. Outside cmux terminals the line does nothing.
