@@ -551,16 +551,6 @@ async function main() {
     expect(!empty.length, `empty panel(s): ${empty.join(', ')}`);
     return Object.keys(r).join(', ');
   });
-  await check('answering a permission request in the card', async () => {
-    const r = await page.run(`${SETUP} const row = sb.app.state.lane('needs').find((x) => x.item.blocked?.kind === 'permission' && x.item.spot !== null);
-      if (!row) return { skipped: true }; sb.app.selectAgent(row.item.surfaceId); await new Promise((x) => setTimeout(x, 2500));
-      const btn = document.querySelector('.card [data-act="perm"]'); if (!btn) return { button: false }; btn.click();
-      for (let i = 0; i < 20; i++) { await new Promise((x) => setTimeout(x, 300)); const now = sb.app.state.row(row.item.surfaceId); if (now && now.item.phase !== 'blocked') return { answered: true }; }
-      return { answered: false };`);
-    if (r.skipped) return 'no permission request in the demo right now';
-    expect(r.button !== false, 'no permission buttons on the card');
-    expect(r.answered, 'the agent was still blocked after answering');
-  });
   await check('labels and chrome can’t be text-selected', async () => {
     const r = await page.run(`return ['.overlay', '.hud', '.minimap'].map((s) => getComputedStyle(document.querySelector(s)).userSelect).concat(getComputedStyle(document.querySelector('.card')).userSelect);`);
     expect(r.slice(0, 3).every((v) => v === 'none'), `user-select: ${r.join(', ')}`);
@@ -597,6 +587,17 @@ async function main() {
     expect(r.edges <= 8, `${r.edges} edge arrows (budget 8)`);
     expect(r.toasts <= 3, `${r.toasts} toasts at once`);
     return `max ${r.pops} icons, ${r.edges} arrows, crew badge ${r.crew ? 'shown' : 'missing'}`;
+  });
+  // The regular demo asks only questions and plans; the swarm's agents ask to run the linter.
+  await check('answering a permission request in the card', async () => {
+    const r = await page.run(`${SETUP} const row = sb.app.state.lane('needs').find((x) => x.item.blocked?.kind === 'permission' && x.item.spot !== null);
+      if (!row) return { skipped: true }; sb.app.selectAgent(row.item.surfaceId); await new Promise((x) => setTimeout(x, 2500));
+      const btn = document.querySelector('.card [data-act="perm"]'); if (!btn) return { button: false }; btn.click();
+      for (let i = 0; i < 20; i++) { await new Promise((x) => setTimeout(x, 300)); const now = sb.app.state.row(row.item.surfaceId); if (now && now.item.phase !== 'blocked') return { answered: true }; }
+      return { answered: false };`);
+    if (r.skipped) return 'no seated permission request in the swarm right now';
+    expect(r.button !== false, 'no permission buttons on the card');
+    expect(r.answered, 'the agent was still blocked after answering');
   });
 
   await check('past the seats: a towel each in the plot\'s row, "+N" past the row; a towel opens its card', async () => {

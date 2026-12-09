@@ -32,7 +32,7 @@ function history(level) {
 // Projects
 
 const REPOS = {
-  storefront: { kind: 'web', steps: [
+  'online-shop': { kind: 'web', steps: [
     ['Read', 'src/app/checkout/page.tsx'], ['Grep', '"useCart" in src/'], ['Edit', 'src/components/checkout/SummaryCard.tsx'],
     ['Bash', 'npm test -- --run src/checkout'], ['Bash', 'npx tsc --noEmit'], ['Glob', 'src/**/*.test.tsx'], ['Write', 'tests/e2e/checkout.spec.ts'],
     ['Read', 'src/lib/cart/store.ts'], ['Edit', 'src/lib/cart/store.ts'], ['WebFetch', 'nextjs.org/docs/app/building-your-application/caching'], ['TodoWrite', 'Update the task list'],
@@ -136,6 +136,12 @@ function swarmSessions(s, ago) {
   });
 }
 
+/** A one-question decision with options, as Claude Code's AskUserQuestion sends it. */
+const choice = (header, question, options) => ({
+  kind: 'question',
+  questions: [{ header, question, multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }],
+});
+
 function seed(now, swarm = false) {
   const s = (o) => ({
     surfaceId: uuid(),
@@ -166,9 +172,12 @@ function seed(now, swarm = false) {
   const ago = (ms) => now - ms;
 
   const list = [
-    // storefront: eight agents on one plot, so it shows "+2".
+    // online-shop: six agents, one per seat (`npm run demo:swarm` shows the towels and
+    // "+N" past the seats). Seats go in arrival order: the checkout agent sits at the
+    // front table, gift card support at the centre table, wishlist sync by the door,
+    // where a click on each shows them clear of palms and parasols.
     s({
-      repo: 'storefront', title: 'Checkout page redesign', branch: 'redesign/checkout', ports: [3000], here: true, phase: 'working', mode: 'acceptEdits',
+      repo: 'online-shop', title: 'Checkout page redesign', branch: 'redesign/checkout', ports: [3000], here: true, phase: 'working', mode: 'acceptEdits',
       lastPrompt: 'rebuild the checkout summary card from the new Figma frame', lastPromptAt: ago(12 * MIN), lastActivityAt: ago(2 * SEC), doneAt: now + 140 * SEC,
       say: ['Reading the current summary card and the exported frame first.', 'The totals block needs its own grid. Updating SummaryCard.tsx now.'],
       past: [
@@ -177,51 +186,44 @@ function seed(now, swarm = false) {
       ],
     }),
     s({
-      repo: 'storefront', title: 'Flaky login e2e test', branch: 'fix/flaky-login', model: 'Sonnet 5.5', phase: 'working',
-      lastPrompt: 'find out why the login e2e test fails on CI about one run in five', lastPromptAt: ago(3 * MIN), lastActivityAt: ago(5 * SEC), doneAt: now + 45 * SEC,
-      say: ['Running the login test twenty times in a row to catch the failure locally.'],
-    }),
-    s({
-      repo: 'storefront', title: 'Gift card support', branch: 'feat/gift-cards', phase: 'blocked',
+      repo: 'online-shop', title: 'Gift card support', branch: 'feat/gift-cards', phase: 'blocked',
       lastPrompt: 'add gift cards as a payment method, behind a feature flag', lastPromptAt: ago(8 * MIN), lastActivityAt: ago(30 * SEC),
-      say: ['The schema change is ready. I need to run the migration against the local database before wiring up checkout.'],
-      decision: { kind: 'permission', tool: { name: 'Bash', command: 'npm run db:migrate -- --name add_gift_cards', detail: 'Apply the gift card migration to the local database' } },
+      say: ['The gift card balance is stored. One rule to settle before wiring up checkout.'],
+      decision: choice('Gift cards', 'Can shoppers use a gift card and a promo code on the same order?', [
+        ['Yes, both apply', 'The gift card pays what the promo leaves'],
+        ['No, one per order', 'Simpler totals and fewer edge cases'],
+      ]),
     }),
     s({
-      repo: 'storefront', title: 'Search results paging', branch: 'feat/search-paging', phase: 'working',
+      repo: 'online-shop', title: 'Search results paging', branch: 'feat/search-paging', phase: 'working',
       lastPrompt: 'replace infinite scroll on search with numbered pages', lastPromptAt: ago(6 * MIN), lastActivityAt: ago(9 * SEC), doneAt: now + 110 * SEC,
       say: ['Finding every place that reads the search cursor.'],
     }),
     s({
-      repo: 'storefront', title: 'Wishlist sync', branch: 'feat/wishlist-sync', unread: 1,
+      repo: 'online-shop', title: 'Flaky login e2e test', branch: 'fix/flaky-login', model: 'Sonnet 5.5', phase: 'working',
+      lastPrompt: 'find out why the login e2e test fails on CI about one run in five', lastPromptAt: ago(3 * MIN), lastActivityAt: ago(5 * SEC), doneAt: now + 45 * SEC,
+      say: ['Running the login test twenty times in a row to catch the failure locally.'],
+    }),
+    s({
+      repo: 'online-shop', title: 'Wishlist sync', branch: 'feat/wishlist-sync', unread: 1,
       lastPrompt: 'sync the wishlist across devices for signed-in shoppers', lastPromptAt: ago(31 * MIN), lastActivityAt: ago(4 * MIN),
       reply: 'Wishlists now sync for signed-in shoppers.\n\n- Local items merge into the account on sign-in (newest wins)\n- `useWishlist` subscribes to the account copy\n- 9 new tests, all green\n\nGuests keep the local-only list as before.',
       recap: 'Wishlists sync across devices for signed-in shoppers; guests keep the local list. 9 new tests pass.',
     }),
     s({
-      repo: 'storefront', title: 'Order history filters', branch: 'feat/order-filters', model: 'Sonnet 5.5',
+      repo: 'online-shop', title: 'Order history filters', branch: 'feat/order-filters', model: 'Sonnet 5.5',
       lastPrompt: 'add date and status filters to the order history page', lastPromptAt: ago(47 * MIN), lastActivityAt: ago(21 * MIN),
       reply: 'Added the date range and status filters, both kept in the URL so the page can be shared.\n\nShould the filters also apply to the CSV export?',
       question: 'Should the filters also apply to the CSV export?',
     }),
     s({
-      repo: 'storefront', title: 'Product image zoom', branch: 'feat/image-zoom',
-      lastPrompt: 'let people zoom product photos with pinch and scroll', lastPromptAt: ago(52 * MIN), lastActivityAt: ago(38 * MIN),
-      recap: 'Added pinch and wheel zoom to the product gallery, with a reset button. Tests pass; not committed yet.',
-      reply: 'Added pinch and wheel zoom to the product gallery, with a reset button.\n\n- `Gallery.tsx`: zoom state and gestures\n- `gallery.spec.ts`: 6 new tests\n\nNot committed yet.',
-    }),
-    s({
-      repo: 'storefront', title: 'Cart badge count', branch: 'fix/cart-badge',
-      lastPrompt: 'the cart badge shows 0 after a refresh', lastPromptAt: ago(5 * DAY + 2 * HOUR), lastActivityAt: ago(5 * DAY + HOUR),
-      recap: 'Traced the bug to the cart store hydrating after the header renders. Proposed two fixes and waited for a pick.',
-      reply: 'The badge reads the cart before it has loaded from storage. I can either delay the header or subscribe the badge to the store.',
-    }),
-
-    s({
       repo: 'api-gateway', title: 'Rate limiter for public API', branch: 'feat/rate-limit', phase: 'blocked',
       lastPrompt: 'add a token-bucket rate limiter to the public routes and load test it', lastPromptAt: ago(9 * MIN), lastActivityAt: ago(40 * SEC),
-      say: ['The limiter is in and unit tested. Next I want to load test it at 500 requests per second.'],
-      decision: { kind: 'permission', tool: { name: 'Bash', command: 'npm run test:load -- --rps 500 --duration 60s', detail: 'Load test the gateway at 500 requests per second' } },
+      say: ['The limiter is in and unit tested. Before I set the numbers, one question.'],
+      decision: choice('Limits', 'Should anonymous requests get a lower rate limit than API keys?', [
+        ['Yes, 60 a minute', 'API keys keep 600 a minute'],
+        ['No, the same for everyone', 'One limit, simpler to explain'],
+      ]),
     }),
     s({
       repo: 'api-gateway', title: 'OpenAPI spec cleanup', branch: 'chore/openapi', model: 'Sonnet 5.5', phase: 'working',
@@ -323,10 +325,13 @@ function seed(now, swarm = false) {
     }),
 
     s({
-      repo: 'watch-companion', title: 'Workout sync crash', branch: 'fix/sync-crash', phase: 'blocked', statusLabel: 'Needs input',
+      repo: 'watch-companion', title: 'Workout sync crash', branch: 'fix/sync-crash', phase: 'blocked',
       lastPrompt: 'the watch app crashes when a workout syncs while the phone is locked', lastPromptAt: ago(5 * MIN), lastActivityAt: ago(20 * SEC),
-      say: ['Reproducing it with the simulator pair. The test run is waiting on a prompt in the terminal.'],
-      decision: { kind: 'terminal', label: 'Needs input', tool: { name: 'Bash', detail: 'xcodebuild test -scheme WatchSync', command: 'xcodebuild test -scheme WatchSync' } },
+      say: ['Reproduced it with the simulator pair: the sync runs before the phone can read its store. One product question before I fix it.'],
+      decision: choice('Offline', "If a workout can't sync while the phone is locked, what should the watch do?", [
+        ['Keep it and retry later', 'It syncs once the phone unlocks'],
+        ['Ask to unlock the phone', 'A notice on the watch'],
+      ]),
     }),
 
     s({

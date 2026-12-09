@@ -253,10 +253,12 @@ describe('API', () => {
     assert.equal(agents.filter((i) => i.plot === 'hangout').length, 2);
     const perPlot = new Map();
     for (const i of agents) perPlot.set(i.plot, (perPlot.get(i.plot) || 0) + 1);
-    assert.ok([...perPlot.values()].some((n) => n >= 7), 'one plot shows "+N"');
-    assert.ok(agents.some((i) => i.spot === null && Number.isInteger(i.plot)));
+    // Everyone has a seat: towels and "+N" are for the swarm demo.
+    assert.ok([...perPlot.values()].every((n) => n <= 6), 'no plot past its six seats');
+    assert.ok(agents.every((i) => i.spot !== null), 'an agent without a seat');
     assert.deepEqual(new Set(snap.items.map((i) => i.phase)), new Set(['blocked', 'working', 'idle', 'shell']));
-    assert.deepEqual(new Set(snap.items.filter((i) => i.blocked).map((i) => i.blocked.kind)), new Set(['permission', 'question', 'plan', 'terminal']));
+    // Whoever needs you asks a real question or shows a plan, never "may I run this command".
+    assert.deepEqual(new Set(snap.items.filter((i) => i.blocked).map((i) => i.blocked.kind)), new Set(['question', 'plan']));
     assert.ok(snap.items.some((i) => i.phase === 'idle' && i.unread > 0), 'an unread result');
     assert.ok(snap.items.some((i) => i.question), 'a trailing question');
     assert.ok(snap.items.some((i) => Date.now() - Date.parse(i.lastActivityAt) > 2 * 24 * 3600 * 1000), 'a stale one');
